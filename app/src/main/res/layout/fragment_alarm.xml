@@ -74,14 +74,23 @@
             android:layout_marginTop="16dp" />
 
         <!-- ChipGroup sebagai pemilih hari -->
+    <LinearLayout
+        android:orientation="horizontal"
+        android:layout_marginTop="16dp"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:background="#D6EEFF"
+        android:padding="12dp">
+
         <com.google.android.material.chip.ChipGroup
             android:id="@+id/chipGroupDays"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="2dp"
             app:singleSelection="false"
             app:selectionRequired="false"
-            app:chipSpacingHorizontal="4dp"
+            app:chipSpacingHorizontal="0dp"
             app:chipSpacingVertical="0dp"
             android:orientation="horizontal">
 
@@ -148,5 +157,6 @@
                 android:checkable="true"
                 app:checkedIconVisible="false"/>
         </com.google.android.material.chip.ChipGroup>
+    </LinearLayout>
     </LinearLayout>
 </ScrollView>

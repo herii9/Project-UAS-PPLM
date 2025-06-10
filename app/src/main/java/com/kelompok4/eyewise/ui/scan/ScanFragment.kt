@@ -9,7 +9,6 @@ import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.YuvImage
-import android.media.Image
 import android.os.Bundle
 import android.util.Log
 import android.view.LayoutInflater
@@ -19,17 +18,13 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.*
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.button.MaterialButton
 import com.kelompok4.eyewise.databinding.FragmentScanBinding
-import com.kelompok4.eyewise.ResultActivity
+import com.kelompok4.eyewise.result.ResultPositiveActivity
+import com.kelompok4.eyewise.result.ResultNegativeActivity
 import kotlinx.coroutines.launch
-import org.tensorflow.lite.support.image.TensorImage
-import org.tensorflow.lite.task.vision.classifier.Classifications
-import org.tensorflow.lite.task.vision.classifier.ImageClassifier
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.ExecutorService
@@ -40,8 +35,9 @@ class ScanFragment : Fragment() {
     private val binding get() = _binding!!
 
     private lateinit var cameraExecutor: ExecutorService
-    private lateinit var imageClassifier: ImageClassifier
+    private lateinit var scanHelper: ScanHelper
     private var imageCapture: ImageCapture? = null
+    private var isProcessing = false
 
     // Camera permission request
     private val requestPermissionLauncher = registerForActivityResult(
@@ -67,10 +63,12 @@ class ScanFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         cameraExecutor = Executors.newSingleThreadExecutor()
-        initClassifier()
+        initializeHelper()
 
         binding.btnCamera.setOnClickListener {
-            takePhotoAndClassify()
+            if (!isProcessing) {
+                takePhotoAndClassify()
+            }
         }
 
         // Check camera permission
@@ -87,25 +85,17 @@ class ScanFragment : Fragment() {
         }
     }
 
-    private fun initClassifier() {
+    private fun initializeHelper() {
         lifecycleScope.launch {
             try {
-                val options = ImageClassifier.ImageClassifierOptions.builder()
-                    .setMaxResults(1)
-                    .build()
-
-                imageClassifier = ImageClassifier.createFromFileAndOptions(
-                    requireContext(),
-                    "eyewise-1.tflite",
-                    options
-                )
+                scanHelper = ScanHelper(requireContext())
+                Log.d("ScanFragment", "ScanHelper initialized successfully")
             } catch (e: Exception) {
-                Log.e("ScanFragment", "Failed to initialize classifier", e)
-                Toast.makeText(context, "Failed to initialize image classifier", Toast.LENGTH_SHORT).show()
+                Log.e("ScanFragment", "Failed to initialize ScanHelper", e)
+                Toast.makeText(context, "Failed to initialize fatigue detector", Toast.LENGTH_SHORT).show()
             }
         }
     }
-
 
     private fun startCamera() {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(requireContext())
@@ -123,9 +113,10 @@ class ScanFragment : Fragment() {
             // ImageCapture for taking photos
             imageCapture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .setTargetRotation(binding.viewFinder.display.rotation)
                 .build()
 
-            // Select front camera
+            // Select front camera for face detection
             val cameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA
 
             try {
@@ -136,15 +127,24 @@ class ScanFragment : Fragment() {
                 cameraProvider.bindToLifecycle(
                     viewLifecycleOwner, cameraSelector, preview, imageCapture
                 )
+
+                Log.d("ScanFragment", "Camera started successfully")
             } catch(ex: Exception) {
                 Log.e("ScanFragment", "Use case binding failed", ex)
+                Toast.makeText(context, "Failed to start camera", Toast.LENGTH_SHORT).show()
             }
         }, ContextCompat.getMainExecutor(requireContext()))
     }
 
     private fun takePhotoAndClassify() {
-        // Get a stable reference to the ImageCapture use case
         val imageCapture = imageCapture ?: return
+
+        if (isProcessing) {
+            return
+        }
+
+        isProcessing = true
+        updateUIProcessing(true)
 
         imageCapture.takePicture(
             ContextCompat.getMainExecutor(requireContext()),
@@ -152,59 +152,102 @@ class ScanFragment : Fragment() {
                 override fun onCaptureSuccess(image: ImageProxy) {
                     super.onCaptureSuccess(image)
 
-                    // Convert ImageProxy to Bitmap
-                    val bitmap = imageProxyToBitmap(image)
-                    image.close()
+                    lifecycleScope.launch {
+                        try {
+                            // Convert ImageProxy to Bitmap
+                            val bitmap = imageProxyToBitmap(image)
+                            image.close()
 
-                    // Classify the image
-                    classifyImage(bitmap)
+                            // Classify the image using our helper
+                            classifyFatigue(bitmap)
+                        } catch (e: Exception) {
+                            Log.e("ScanFragment", "Error processing image", e)
+                            Toast.makeText(context, "Error processing image", Toast.LENGTH_SHORT).show()
+                            updateUIProcessing(false)
+                            isProcessing = false
+                        }
+                    }
                 }
 
                 override fun onError(exc: ImageCaptureException) {
                     Log.e("ScanFragment", "Photo capture failed: ${exc.message}", exc)
                     Toast.makeText(context, "Failed to capture photo", Toast.LENGTH_SHORT).show()
+                    updateUIProcessing(false)
+                    isProcessing = false
                 }
             }
         )
     }
 
-    private fun classifyImage(bitmap: Bitmap) {
-        if (!::imageClassifier.isInitialized) {
-            Toast.makeText(context, "Classifier is not initialized", Toast.LENGTH_SHORT).show()
-            Log.e("ScanFragment", "Classifier is not initialized")
+    private suspend fun classifyFatigue(bitmap: Bitmap) {
+        if (!::scanHelper.isInitialized) {
+            Toast.makeText(context, "Fatigue detector is not ready", Toast.LENGTH_SHORT).show()
+            updateUIProcessing(false)
+            isProcessing = false
             return
         }
 
         try {
-            val tensorImage = TensorImage.fromBitmap(bitmap)
-            val results = imageClassifier.classify(tensorImage)
+            // Perform classification
+            val result = scanHelper.classifyImage(bitmap)
 
-            if (results.isNotEmpty() && results[0].categories.isNotEmpty()) {
-                val result = results[0]
-                val label = result.categories[0].label
-                val score = result.categories[0].score
+            updateUIProcessing(false)
+            isProcessing = false
 
-                val intent = Intent(requireContext(), ResultActivity::class.java).apply {
-                    putExtra("LABEL", label)
-                    putExtra("SCORE", score)
-                }
-                startActivity(intent)
+            if (result != null) {
+                // Navigate to appropriate result activity
+                navigateToResult(result)
             } else {
-                Toast.makeText(context, "Classification failed - no results", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Classification failed", Toast.LENGTH_SHORT).show()
             }
         } catch (e: Exception) {
             Log.e("ScanFragment", "Classification error", e)
-            Toast.makeText(context, "Classification error", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Classification error: ${e.message}", Toast.LENGTH_SHORT).show()
+            updateUIProcessing(false)
+            isProcessing = false
         }
     }
 
+    private fun navigateToResult(result: ScanHelper.FatigueResult) {
+        val intent = if (result.isTired) {
+            // User is tired - show negative result
+            Intent(requireContext(), ResultNegativeActivity::class.java)
+        } else {
+            // User is not tired - show positive result
+            Intent(requireContext(), ResultPositiveActivity::class.java)
+        }
+
+        // Pass the result data
+        intent.apply {
+            putExtra("LABEL", result.label)
+            putExtra("CONFIDENCE", result.confidence)
+            putExtra("IS_TIRED", result.isTired)
+        }
+
+        startActivity(intent)
+
+        Log.d("ScanFragment", "Navigating to result: ${result.label} (${result.confidence})")
+    }
+
+    private fun updateUIProcessing(processing: Boolean) {
+        lifecycleScope.launch {
+            if (processing) {
+                binding.btnCamera.isEnabled = false
+                binding.btnCamera.text = "Processing..."
+                // You can add a progress indicator here if needed
+            } else {
+                binding.btnCamera.isEnabled = true
+                binding.btnCamera.text = "Capture"
+            }
+        }
+    }
 
     private fun imageProxyToBitmap(image: ImageProxy): Bitmap {
-        val planeProxy = image.planes[0]
-        val buffer: ByteBuffer = planeProxy.buffer
+        val buffer: ByteBuffer = image.planes[0].buffer
         val bytes = ByteArray(buffer.remaining())
         buffer.get(bytes)
 
+        // Create YuvImage from the byte array
         val yuvImage = YuvImage(
             bytes,
             ImageFormat.NV21,
@@ -221,15 +264,15 @@ class ScanFragment : Fragment() {
         )
         val jpegBytes = outputStream.toByteArray()
 
-        val bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
+        var bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
 
-        // Rotate the bitmap if needed (front camera images are mirrored)
+        // Handle front camera mirroring and rotation
         val matrix = Matrix().apply {
-            postScale(-1f, 1f) // Mirror the image
-            postRotate(90f) // Rotate to portrait
+            postScale(-1f, 1f) // Mirror horizontally for front camera
+            postRotate(90f) // Rotate based on orientation
         }
 
-        return Bitmap.createBitmap(
+        bitmap = Bitmap.createBitmap(
             bitmap,
             0,
             0,
@@ -238,11 +281,16 @@ class ScanFragment : Fragment() {
             matrix,
             true
         )
+
+        return bitmap
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
         cameraExecutor.shutdown()
+        if (::scanHelper.isInitialized) {
+            scanHelper.close()
+        }
         _binding = null
     }
 }

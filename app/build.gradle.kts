@@ -80,13 +80,14 @@ dependencies {
     implementation("com.airbnb.android:lottie:6.1.0")
     implementation(libs.androidx.activity)
     implementation(libs.tensorflow.lite.metadata)
+    implementation(libs.tensorflow.lite.gpu)
     // Testing
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 
     implementation("androidx.lifecycle:lifecycle-runtime:2.6.2")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.6.2") // jika menggunakan Kotlin
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.6.2")
     implementation("androidx.work:work-runtime:2.8.1")
 
     // Room components
