@@ -1,40 +1,23 @@
-package com.kelompok4.eyewise.history
+// HistoryRepository.kt
+package com.kelompok4.eyewise.data
 
-import com.kelompok4.eyewise.R
+import androidx.lifecycle.asLiveData
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
+class HistoryRepository(private val scanHistoryDao: ScanHistoryDao) {
 
-class HistoryRepository {
+    val allHistory = scanHistoryDao.getAllHistory().asLiveData()
 
-    fun getHistoryItems(): List<HistoryItem> {
-        return listOf(
-            HistoryItem(
-                date = "Tue, 13/05",
-                message = "You look well-rested",
-                iconResId = R.drawable.ic_happy_face,
-                backgroundColor = "#E3F2FD"
-            ),
-            HistoryItem(
-                date = "Mon, 12/05",
-                message = "Great job staying focused!",
-                iconResId = R.drawable.ic_thumbs_up,
-                backgroundColor = "#E8F5E8"
-            ),
-            HistoryItem(
-                date = "Sun, 11/05",
-                message = "You exceeded your screen time limit",
-                iconResId = R.drawable.ic_warning,
-                backgroundColor = "#FFE6E6"
-            )
-        )
+    suspend fun insert(scanHistory: ScanHistory) {
+        withContext(Dispatchers.IO) {
+            scanHistoryDao.insert(scanHistory)
+        }
     }
 
-    // Method to add new history item
-    fun addHistoryItem(item: HistoryItem) {
-        // Implementation to save to database or shared preferences
-    }
-
-    // Method to clear history
-    fun clearHistory() {
-
+    suspend fun clearAll() {
+        withContext(Dispatchers.IO) {
+            scanHistoryDao.clearAll()
+        }
     }
 }

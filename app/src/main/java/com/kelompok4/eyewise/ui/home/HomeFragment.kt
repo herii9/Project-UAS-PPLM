@@ -1,5 +1,6 @@
 package com.kelompok4.eyewise.ui.home
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -7,14 +8,19 @@ import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.GravityCompat
+import androidx.core.view.isVisible
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.airbnb.lottie.LottieAnimationView
 import com.google.android.material.navigation.NavigationView
 import com.google.firebase.auth.FirebaseAuth
 import com.kelompok4.eyewise.R
@@ -22,9 +28,11 @@ import com.kelompok4.eyewise.ScreenTimeHistoryActivity
 import com.kelompok4.eyewise.SessionManager
 import com.kelompok4.eyewise.history.HistoryAdapter
 import com.kelompok4.eyewise.history.HistoryItem
-import com.kelompok4.eyewise.history.HistoryRepository
 import com.kelompok4.eyewise.auth.LoginActivity
 import com.kelompok4.eyewise.ScreenTimeTracker
+import com.kelompok4.eyewise.data.AppDatabase
+import com.kelompok4.eyewise.data.HistoryRepository
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 class HomeFragment : Fragment() {
@@ -42,12 +50,20 @@ class HomeFragment : Fragment() {
     private var screenTimeHours = 0
     private var screenTimeMinutes = 0
     private var hasUsagePermission = false
+    private lateinit var historyRepository: HistoryRepository
+    private lateinit var deleteHistory: ImageView
+    private lateinit var emptyAnimation: LottieAnimationView
+    private lateinit var emptyText: TextView
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View? {
         val view = inflater.inflate(R.layout.fragment_home, container, false)
+
+        // Initialize database and repository
+        val database = AppDatabase.getDatabase(requireContext())
+        historyRepository = HistoryRepository(database.scanHistoryDao())
 
         auth = FirebaseAuth.getInstance()
         sessionManager = SessionManager(requireContext())
@@ -90,10 +106,15 @@ class HomeFragment : Fragment() {
         loadHistoryData()
         checkAndRequestPermission(view)
 
+
         val seeDetailsText = view.findViewById<TextView>(R.id.seeDetailsText)
         seeDetailsText.setOnClickListener {
             val intent = Intent(requireContext(), ScreenTimeHistoryActivity::class.java)
             startActivity(intent)
+        }
+        // Add delete history button click listener
+        view.findViewById<ImageButton>(R.id.deleteHistory).setOnClickListener {
+            showDeleteConfirmationDialog()
         }
     }
 
@@ -104,6 +125,42 @@ class HomeFragment : Fragment() {
             showPermissionNotice(view)
         } else {
             startScreenTimeTracking(view)
+        }
+    }
+
+    private fun showDeleteConfirmationDialog() {
+        AlertDialog.Builder(requireContext())
+            .setTitle("Delete History")
+            .setMessage("Are you sure you want to delete all history?")
+            .setPositiveButton("Delete") { dialog, which ->
+                deleteAllHistory()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // Add this to your HomeFragment
+    private fun deleteAllHistory() {
+        // Show loading indicator if needed
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                historyRepository.clearAll()
+                // Show success message
+                Toast.makeText(
+                    requireContext(),
+                    "All history deleted successfully",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+                // The empty state will automatically show because of the Flow observation
+            } catch (e: Exception) {
+                // Show error message
+                Toast.makeText(
+                    requireContext(),
+                    "Failed to delete history: ${e.message}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -174,10 +231,39 @@ class HomeFragment : Fragment() {
     }
 
     private fun loadHistoryData() {
-        historyList.clear()
-        val repository = HistoryRepository()
-        historyList.addAll(repository.getHistoryItems())
-        historyAdapter.notifyDataSetChanged()
+        historyRepository.allHistory.observe(viewLifecycleOwner) { scanHistoryList ->
+            historyList.clear()
+
+            scanHistoryList.forEach { scanHistory ->
+                historyList.add(
+                    HistoryItem(
+                        date = scanHistory.date,
+                        message = scanHistory.message,
+                        iconResId = if (scanHistory.isTired) R.drawable.ic_tired_face else R.drawable.ic_happy_face,
+                        backgroundColor = if (scanHistory.isTired) "#FFE6E6" else "#E3F2FD"
+                    )
+                )
+            }
+
+            historyAdapter.notifyDataSetChanged()
+
+            // Show empty state if no history
+            if (historyList.isEmpty()) {
+                showEmptyState()
+            } else {
+                hideEmptyState()
+            }
+        }
+    }
+
+    private fun showEmptyState() {
+        view?.findViewById<RecyclerView>(R.id.historyRecyclerView)?.visibility = View.GONE
+        view?.findViewById<LinearLayout>(R.id.emptyHistoryView)?.visibility = View.VISIBLE
+    }
+
+    private fun hideEmptyState() {
+        view?.findViewById<RecyclerView>(R.id.historyRecyclerView)?.visibility = View.VISIBLE
+        view?.findViewById<LinearLayout>(R.id.emptyHistoryView)?.visibility = View.GONE
     }
 
     private fun logoutUser() {

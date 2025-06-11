@@ -1,3 +1,4 @@
+// HistoryAdapter.kt
 package com.kelompok4.eyewise.history
 
 import android.graphics.Color
